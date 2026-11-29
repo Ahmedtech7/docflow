@@ -379,3 +379,88 @@ On the pull request, open **Checks**, then the failed step. The step name tells 
 | `uv sync --locked` | `uv.lock` does not match `pyproject.toml`. Run `uv lock` and commit `uv.lock`. |
 
 Run `make check` before pushing to catch all three locally.
+
+## Task 3.1 — Document Text Loading, API and PostgreSQL
+
+### A. Load document text
+
+`--load` reads the `.txt` and `.md` files of the records that pass metadata validation, and prints the result as JSON. Source files are only read, never changed.
+
+```bash
+uv run python inventory.py data/loading_sample.json --load
+make load INPUT=data/loading_sample.json      # same, in Docker
+```
+
+Each loaded document has `document_id`, `filename`, `department`, `source` and the normalized `content`:
+
+```json
+{
+  "document_id": "DOC-001",
+  "filename": "annual_leave_policy.txt",
+  "department": "HR",
+  "source": "data/documents/annual_leave_policy.txt",
+  "content": "Annual Leave Policy\n\nEmployees receive 30 days of paid annual leave per year.\n\n..."
+}
+```
+
+**Normalization:** line endings become `\n`, spaces at line ends are removed, three or more line breaks become one empty line (so paragraphs and Markdown headings stay separate), and the text is trimmed.
+
+**Errors:** a bad file never stops the batch. It is listed under `failed` with a reason, and the other documents still load:
+
+| Problem | Reason in the output |
+|---|---|
+| File does not exist | `File not found` |
+| No permission or not a regular file | `Cannot read file: ...` |
+| Not UTF-8 | `File is not valid UTF-8 text` |
+| Only whitespace | `File is empty` |
+
+Records that fail metadata validation are not opened; they are counted in `skipped_invalid_metadata`.
+
+`data/loading_sample.json` shows every case: two good files (TXT and Markdown), one missing, one empty, one with invalid encoding, and one record with invalid metadata (a PDF).
+
+The logic is in `loader.py` (`load_documents()` returns data and never prints). `inventory.py --load` only prints it. Python entry point:
+
+```python
+from inventory import load_inventory
+from loader import load_documents
+
+result = load_documents(load_inventory("data/loading_sample.json"))
+```
+
+### B. API: `GET /health`
+
+`api.py` is a minimal FastAPI app with one endpoint. It returns HTTP 200 and `{"status": "ok"}`. It does not use the loader or the database.
+
+```bash
+uv run uvicorn api:app --reload          # local, without Docker
+curl http://127.0.0.1:8000/health        # {"status":"ok"}
+```
+
+Open `http://127.0.0.1:8000/docs` to try it in the browser. `GET` reads data; `POST` sends data. `/health` only accepts `GET`, so a `POST` returns `405 Method Not Allowed`.
+
+### C. PostgreSQL in Docker Compose
+
+```bash
+cp .env.example .env     # once; set your own development password
+make up                  # docker compose up --build -d, then docker compose ps
+curl http://localhost:8000/health
+docker compose logs postgres
+make down                # stops the services; the database volume is kept
+```
+
+- Settings come from `.env` (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`). `.env` is git-ignored; `.env.example` is the committed template.
+- The `pgdata` named volume keeps the data after `docker compose down`. Only `docker compose down -v` deletes it.
+- The health check runs `pg_isready`. `docker compose ps` shows `(healthy)` when PostgreSQL accepts connections.
+- PostgreSQL is not connected to the app yet: no tables, no SQL.
+
+`docker compose up` starts only `api` and `postgres`. The `inventory` and `test` services are in the `tools` profile, so they run only when called: `make test`, `make inventory`, `make load`.
+
+| Container | Role |
+|---|---|
+| `api` | Runs our code (the DocFlow image). Stateless: it can be deleted and recreated any time. |
+| `postgres` | Runs the official PostgreSQL image. Stateful: its data lives in the `pgdata` volume. |
+
+### Troubleshooting
+
+- `postgres` exits with "superuser password is not specified": create `.env` from `.env.example`.
+- Port 8000 already in use: stop the other program, or change `"8000:8000"` in `compose.yaml` to `"8001:8000"`.
