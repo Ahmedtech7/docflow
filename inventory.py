@@ -402,9 +402,18 @@ def main():
     # إذا لم يُكتب تكون args.output = None
     parser.add_argument("--output", help="Save report as JSON")
 
+    # Task 3.1: خيار --load يقرأ نص المستندات المقبولة ويطبعها JSON
+    parser.add_argument(
+        "--load", action="store_true", help="Load and normalize the text of accepted documents"
+    )
+
     # parse_args تقرأ الأمر المكتوب في التيرمنال
     # وتخزن القيم داخل المتغير args
     args = parser.parse_args()
+
+    # --load له مخرجاته الخاصة، فما نخلطه مع الخيارات الثانية
+    if args.load and (args.validate or args.output):
+        parser.error("--load cannot be combined with --validate or --output")
 
     # حاول تشغيل البرنامج
     # إذا حدث خطأ متوقع سنعالجه في except
@@ -412,8 +421,14 @@ def main():
         # اقرأ الملف باستخدام دالتنا القديمة من Task 1.1
         documents = load_inventory(args.file_path)
 
+        # Task 3.1: المنطق في loader.py، وهنا الطباعة بس
+        if args.load:
+            from loader import load_documents
+
+            print(json.dumps(load_documents(documents), indent=2, ensure_ascii=False))
+
         # إذا كتب المستخدم --output نريد حفظ تقرير
-        if args.output:
+        elif args.output:
             # استورد كلاسات التقارير من reporting.py
             # وضعنا الاستيراد هنا حتى لا يحدث استيراد دائري
             # أثناء تشغيل inventory.py

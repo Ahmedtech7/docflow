@@ -3,8 +3,11 @@ name = "docflow"
 version = "0.1.0"
 description = "DocFlow document inventory and validation CLI"
 requires-python = ">=3.14"
-# The app uses only the Python standard library.
-dependencies = []
+# The CLI uses only the Python standard library. FastAPI and Uvicorn run the API (Task 3.1).
+dependencies = [
+    "fastapi==0.165.0",
+    "uvicorn==0.55.0",
+]
 
 [dependency-groups]
 dev = [

@@ -18,6 +18,7 @@ reports
 
 # Secrets and local config
 .env
+.env.example
 *.env
 *.pem
 *.key
