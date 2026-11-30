@@ -25,6 +25,45 @@ def normalize_text(text):
     return text.strip()
 
 
+def chunk_document(document, chunk_size=100, chunk_overlap=20):
+    """Split a loaded document into word-based chunks with overlapping context."""
+    if not isinstance(chunk_size, int) or isinstance(chunk_size, bool):
+        raise ValueError("chunk_size must be an integer")
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be greater than 0")
+    if not isinstance(chunk_overlap, int) or isinstance(chunk_overlap, bool):
+        raise ValueError("chunk_overlap must be an integer")
+    if chunk_overlap < 0:
+        raise ValueError("chunk_overlap must be 0 or greater")
+    if chunk_overlap >= chunk_size:
+        raise ValueError("chunk_overlap must be less than chunk_size")
+
+    words = document["content"].split()
+    if not words:
+        return []
+
+    step_size = chunk_size - chunk_overlap
+    chunks = []
+    start = 0
+    while start < len(words):
+        end = min(start + chunk_size, len(words))
+        chunk = {
+            "document_id": document["document_id"],
+            "chunk_index": len(chunks),
+            "content": " ".join(words[start:end]),
+        }
+        for field in ("filename", "department"):
+            if field in document:
+                chunk[field] = document[field]
+        chunks.append(chunk)
+
+        if end == len(words):
+            break
+        start += step_size
+
+    return chunks
+
+
 def read_document(document, base_dir="."):
     """Read one accepted document. Return its result, or raise ValueError with a clear reason."""
     source = document["file_path"]

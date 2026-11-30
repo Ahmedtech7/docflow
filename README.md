@@ -4,7 +4,10 @@ A Python command-line utility that reads a local JSON document inventory and rep
 
 ## Requirements
 
-- Python 3 (standard library only; no installation of external packages needed)
+- Python 3.14 or newer
+- [uv](https://docs.astral.sh/uv/) to install dependencies and run the API locally
+
+The CLI uses only the Python standard library. The API uses FastAPI and Uvicorn.
 
 ## Run
 
@@ -209,7 +212,7 @@ docker build -t docflow .
 docker run --rm docflow python -m pytest
 ```
 
-All 140 tests run inside the container, including the Task 2.1 regression tests.
+The full pytest suite runs inside the container, including the Task 2.1 regression tests.
 
 ### Run the CLI
 
@@ -277,7 +280,7 @@ The test command mounts nothing. It tests the code copied into the image, and ev
 
 Dependencies are managed with uv:
 
-- The application uses only the Python standard library, so `dependencies` in `pyproject.toml` is empty.
+- The CLI uses only the Python standard library. FastAPI and Uvicorn are application dependencies for the API.
 - pytest is in the `dev` dependency group: `pytest==9.0.3`.
 - `uv.lock` pins the exact version of every package, including pytest's own dependencies.
 - The image installs them with `uv sync --locked`, which fails the build if `uv.lock` does not match `pyproject.toml`, so every build gets the same versions.
@@ -427,16 +430,57 @@ from loader import load_documents
 result = load_documents(load_inventory("data/loading_sample.json"))
 ```
 
-### B. API: `GET /health`
+### B. API: health (Task 3.1) and document chunking (Task 3.2)
 
-`api.py` is a minimal FastAPI app with one endpoint. It returns HTTP 200 and `{"status": "ok"}`. It does not use the loader or the database.
+`api.py` provides a health check and a document chunking endpoint. Run the server locally with:
 
 ```bash
-uv run uvicorn api:app --reload          # local, without Docker
-curl http://127.0.0.1:8000/health        # {"status":"ok"}
+uv sync
+uv run uvicorn api:app --reload
 ```
 
-Open `http://127.0.0.1:8000/docs` to try it in the browser. `GET` reads data; `POST` sends data. `/health` only accepts `GET`, so a `POST` returns `405 Method Not Allowed`.
+`GET /health` returns HTTP 200 and `{"status": "ok"}`. Use `POST /documents/chunk` to split document text. `chunk_size` and `chunk_overlap` are measured in words; both are optional, with defaults of 100 and 20.
+
+Example request:
+
+```bash
+curl -X POST http://127.0.0.1:8000/documents/chunk \
+  -H "Content-Type: application/json" \
+  -d '{
+    "document_id": "DOC-001",
+    "filename": "policy.txt",
+    "department": "HR",
+    "content": "Employees receive paid annual leave each year.",
+    "chunk_size": 5,
+    "chunk_overlap": 2
+  }'
+```
+
+Example response:
+
+```json
+{
+  "chunks": [
+    {
+      "document_id": "DOC-001",
+      "chunk_index": 0,
+      "content": "Employees receive paid annual leave",
+      "filename": "policy.txt",
+      "department": "HR"
+    },
+    {
+      "document_id": "DOC-001",
+      "chunk_index": 1,
+      "content": "annual leave each year.",
+      "filename": "policy.txt",
+      "department": "HR"
+    }
+  ],
+  "total_chunks": 2
+}
+```
+
+An empty or whitespace-only `content` returns `{"chunks": [], "total_chunks": 0}`. Invalid chunk parameters (a non-positive `chunk_size`, negative `chunk_overlap`, or overlap greater than or equal to size) are rejected with HTTP 422. Open `http://127.0.0.1:8000/docs` to try the endpoint in the interactive API docs.
 
 ### C. PostgreSQL in Docker Compose
 
@@ -451,7 +495,47 @@ make down                # stops the services; the database volume is kept
 - Settings come from `.env` (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`). `.env` is git-ignored; `.env.example` is the committed template.
 - The `pgdata` named volume keeps the data after `docker compose down`. Only `docker compose down -v` deletes it.
 - The health check runs `pg_isready`. `docker compose ps` shows `(healthy)` when PostgreSQL accepts connections.
-- PostgreSQL is not connected to the app yet: no tables, no SQL.
+- The FastAPI app is not connected to PostgreSQL yet. The SQL below is run manually in PostgreSQL and does not affect the API.
+
+#### Create and query a `documents` table
+
+After creating `.env` from `.env.example` and starting PostgreSQL, connect with the container's configured user and database:
+
+```bash
+docker compose exec postgres sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+Then run these SQL commands in the `psql` prompt:
+
+```sql
+CREATE TABLE documents (
+    document_id TEXT PRIMARY KEY,
+    filename TEXT NOT NULL,
+    department TEXT NOT NULL,
+    content TEXT NOT NULL
+);
+
+INSERT INTO documents (document_id, filename, department, content)
+VALUES (
+    'DOC-001',
+    'policy.txt',
+    'HR',
+    'Employees receive paid annual leave each year.'
+);
+
+SELECT document_id, filename, department, content
+FROM documents;
+```
+
+A **table** organizes related data; each **row** is one document, and each **column** is an attribute such as `filename` or `content`. The **primary key** uniquely identifies a row, so `document_id` cannot be duplicated. `INSERT` adds rows, while `SELECT` reads rows and columns. `WHERE` can filter which rows are returned:
+
+```sql
+SELECT document_id, filename
+FROM documents
+WHERE department = 'HR';
+```
+
+`chunk_overlap` repeats a small number of words at the boundary between neighboring chunks. This keeps phrases and context together when a sentence or idea crosses a boundary, improving retrieval-augmented generation (RAG) matching. Larger overlaps create more repeated text and more chunks, so choose an overlap smaller than `chunk_size`.
 
 `docker compose up` starts only `api` and `postgres`. The `inventory` and `test` services are in the `tools` profile, so they run only when called: `make test`, `make inventory`, `make load`.
 
