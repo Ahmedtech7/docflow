@@ -1,16 +1,19 @@
-"""DocFlow's HTTP API for health checks and document chunking.
+"""DocFlow's HTTP API: health check, document chunking and keyword search.
 
-The API does not use PostgreSQL yet, so it can be healthy even while the
-database is not connected.
+GET /health does not use PostgreSQL, so it stays healthy even if the
+database is down. POST /search reads stored chunks from PostgreSQL (Task 3.3).
 
 Run locally:  uv run uvicorn api:app --reload
 Then open:    http://127.0.0.1:8000/health  or  http://127.0.0.1:8000/docs
 """
 
-from fastapi import FastAPI
-from pydantic import BaseModel, Field, model_validator
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy.exc import SQLAlchemyError
 
+import db
 from loader import chunk_document
+from search import search
 
 app = FastAPI(title="DocFlow API")
 
@@ -61,3 +64,46 @@ def chunk_documents(request: ChunkRequest):
         chunk_overlap=request.chunk_overlap,
     )
     return {"chunks": chunks, "total_chunks": len(chunks)}
+
+
+# Task 3.3: البحث. الطلب فيه السؤال وعدد النتائج المطلوبة.
+class SearchRequest(BaseModel):
+    query: str = Field(examples=["annual leave days"])
+    top_k: int = Field(default=3, ge=1, le=50)
+
+    @field_validator("query")
+    @classmethod
+    def query_has_words(cls, value):
+        # سؤال فاضي أو كله مسافات يُرفض بـ 422 قبل ما نلمس قاعدة البيانات.
+        if not value.strip():
+            raise ValueError("query must not be empty")
+        return value
+
+
+class SearchResult(BaseModel):
+    chunk_id: str
+    document_id: str
+    filename: str
+    department: str | None
+    score: float
+    content: str
+
+
+class SearchResponse(BaseModel):
+    query: str
+    results: list[SearchResult]
+
+
+@app.post("/search", response_model=SearchResponse)
+def search_chunks(request: SearchRequest):
+    # الطبقات منفصلة: db يجيب الأجزاء، و search يرتبها، وهنا نربطهم بس.
+    try:
+        chunks = db.fetch_chunks()
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="Database is not available") from None
+    try:
+        results = search(request.query, chunks, request.top_k)
+    except ValueError as error:
+        # مثل سؤال كله علامات ترقيم بدون كلمات.
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    return {"query": request.query, "results": results}
