@@ -1,0 +1,63 @@
+[
+  {
+    "query": "How many days of annual leave do employees get?",
+    "relevant_document_ids": [
+      "DOC-001"
+    ]
+  },
+  {
+    "query": "Who approves expenses above 500 SAR?",
+    "relevant_document_ids": [
+      "DOC-002"
+    ]
+  },
+  {
+    "query": "How do I request a second monitor?",
+    "relevant_document_ids": [
+      "DOC-008"
+    ]
+  },
+  {
+    "query": "How often must I change my password?",
+    "relevant_document_ids": [
+      "DOC-009"
+    ]
+  },
+  {
+    "query": "What is the daily allowance for international trips?",
+    "relevant_document_ids": [
+      "DOC-010"
+    ]
+  },
+  {
+    "query": "Where is the assembly point during a fire evacuation?",
+    "relevant_document_ids": [
+      "DOC-011"
+    ]
+  },
+  {
+    "query": "How many days per week can I work from home?",
+    "relevant_document_ids": [
+      "DOC-007"
+    ]
+  },
+  {
+    "query": "What is the deadline for submitting receipts?",
+    "relevant_document_ids": [
+      "DOC-002",
+      "DOC-010"
+    ]
+  },
+  {
+    "query": "How much vacation time do I get?",
+    "relevant_document_ids": [
+      "DOC-001"
+    ]
+  },
+  {
+    "query": "What should I do if my laptop breaks?",
+    "relevant_document_ids": [
+      "DOC-008"
+    ]
+  }
+]

@@ -9,6 +9,8 @@
 #   make up / make down start / stop the API and PostgreSQL (data volume is kept)
 #   make psql           open psql in the postgres container (or pipe SQL into it)
 #   make seed           create the chunks table and store sample chunks (Task 3.3)
+#   make inspect        run the JOIN / COUNT / WHERE queries in db/inspect.sql (Task 3.4)
+#   make evaluate       Hit Rate@3 for two chunking configurations, in Docker (Task 3.4)
 #
 #   make format         format the Python files (changes files)
 #   make lint           check lint rules (never changes files)
@@ -26,7 +28,7 @@ REPORT ?= validation_report.json
 # --locked fails if uv.lock does not match pyproject.toml.
 RUFF = uv run --locked ruff
 
-.PHONY: build test inventory validate report load up down psql seed format lint format-check check
+.PHONY: build test inventory validate report load evaluate up down psql seed inspect format lint format-check check
 
 build:
 	docker compose build
@@ -50,6 +52,9 @@ report: build
 load: build
 	docker compose run --rm inventory python inventory.py $(INPUT) --load
 
+evaluate: build
+	docker compose run --rm inventory python evaluate.py
+
 up:
 	docker compose up --build -d
 	docker compose ps
@@ -61,6 +66,9 @@ psql:
 seed:
 	docker compose exec -T postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < db/schema.sql
 	uv run --locked python seed_sql.py | docker compose exec -T postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+
+inspect:
+	docker compose exec -T postgres sh -c 'exec psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < db/inspect.sql
 
 # Keeps the pgdata volume. Delete it only on purpose: docker compose down -v
 down:

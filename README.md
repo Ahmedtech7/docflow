@@ -666,3 +666,124 @@ curl -X POST http://localhost:8000/search \
 5. `curl localhost:8000/health`, `POST /documents/chunk`, `make inventory` and `make check` still work.
 
 Keyword retrieval finds chunks that share the *same words* as the query. Semantic (vector) retrieval compares *meaning* using embeddings, so it could match "vacation" to "annual leave"; this task does not use it.
+
+## Task 3.4 — Retrieval Evaluation
+
+Measure how well the Task 3.3 keyword search finds useful chunks, compare two chunking configurations, and inspect stored documents through the API and SQL.
+
+| File | Job |
+|---|---|
+| `data/evaluation_questions.json` | 10 fixed questions, each with its expected relevant document ID(s) |
+| `data/evaluation_inventory.json` | 7 source documents from HR, Finance, IT and Operations (5 new longer ones in `data/documents/`) |
+| `evaluate.py` | Chunks the documents with each configuration, runs `search()` with `top_k=3`, prints every query and Hit Rate@3 |
+| `db.py` | `fetch_document()`: one document, its chunk count (LEFT JOIN + COUNT) and, if asked, its chunk IDs |
+| `api.py` | `GET /documents/{document_id}?include_chunks=false` |
+| `db/inspect.sql` | JOIN, COUNT + GROUP BY, WHERE and LEFT JOIN queries |
+
+### A. Hit Rate@3
+
+```bash
+make evaluate                 # in Docker
+uv run python evaluate.py     # or locally
+```
+
+A query is a **hit** when at least one expected document ID appears in the first 3 results.
+**Hit Rate@3 = hits ÷ total questions.** Both runs use the same documents, questions, scoring rule (Task 3.3, unchanged) and `top_k=3`; only the chunking changes.
+
+| Configuration | Chunks | Hits | Hit Rate@3 | Missed |
+|---|---|---|---|---|
+| 100 words / 20 overlap (default) | 14 | 9 / 10 | **0.90** | Q9 |
+| 50 words / 10 overlap | 27 | 9 / 10 | **0.90** | Q9 |
+
+Per-query results (✅ hit, ❌ miss):
+
+| # | Question | Expected | 100/20 | 50/10 |
+|---|---|---|---|---|
+| 1 | How many days of annual leave do employees get? | DOC-001 | ✅ | ✅ |
+| 2 | Who approves expenses above 500 SAR? | DOC-002 | ✅ | ✅ |
+| 3 | How do I request a second monitor? | DOC-008 | ✅ | ✅ |
+| 4 | How often must I change my password? | DOC-009 | ✅ | ✅ |
+| 5 | What is the daily allowance for international trips? | DOC-010 | ✅ | ✅ |
+| 6 | Where is the assembly point during a fire evacuation? | DOC-011 | ✅ | ✅ |
+| 7 | How many days per week can I work from home? | DOC-007 | ✅ | ✅ |
+| 8 | What is the deadline for submitting receipts? | DOC-002, DOC-010 | ✅ | ✅ |
+| 9 | How much vacation time do I get? | DOC-001 | ❌ | ❌ |
+| 10 | What should I do if my laptop breaks? | DOC-008 | ✅ | ✅ |
+
+**Failed and weak queries:**
+
+- **Q9 fails in both.** The leave policy says "annual leave", never "vacation". Keyword search only matches the same words, so the only matches are small words like "how" in unrelated chunks (score 1). Semantic search could match the meaning; keyword search cannot.
+- **Q10 is a weak hit with 100/20.** The top result is `DOC-009-001` (account security), because it shares the small words "if" and "do". The equipment guide says "broken or faulty device", not "breaks", so it only ties.
+- **Q8 is a lucky hit.** It never returns DOC-002, the expense document that mentions receipts. With 50/10 the "relevant" result `DOC-010-002` matched only "for", "is" and "the", not "receipts": it counts as a hit, but that chunk does not answer the question. Common words like these count towards the score as much as real keywords.
+
+**Comparing the two:** the hit rate is the same. Smaller chunks (50/10) made some top 3 lists cleaner (Q3, Q5 and Q6 return only chunks of the right document), while bigger chunks keep more words together. With 10 questions one query changes the rate by 0.10, so this dataset is too small to pick a winner.
+
+**Why a high Hit Rate@3 is not the whole story:** it only asks whether *one* relevant result is in the top 3. It ignores the other two results (they can be unrelated, as in Q1 and Q8), whether the right one is first, and whether the chunk actually contains the answer.
+
+### B. `GET /documents/{document_id}`
+
+Read-only. `include_chunks` is optional (default `false`). Database code is in `db.py`, not in the route.
+
+```bash
+curl "http://localhost:8000/documents/DOC-001"
+```
+
+```json
+{"id": "DOC-001", "filename": "annual_leave_policy.txt", "department": "HR", "chunk_count": 3}
+```
+
+```bash
+curl "http://localhost:8000/documents/DOC-001?include_chunks=true"
+```
+
+```json
+{
+  "id": "DOC-001",
+  "filename": "annual_leave_policy.txt",
+  "department": "HR",
+  "chunk_count": 3,
+  "chunks": [
+    {"id": "DOC-001-000", "chunk_index": 0},
+    {"id": "DOC-001-001", "chunk_index": 1},
+    {"id": "DOC-001-002", "chunk_index": 2}
+  ]
+}
+```
+
+| Request | Response |
+|---|---|
+| unknown ID, e.g. `DOC-999` | `404 {"detail": "Document DOC-999 not found"}` |
+| document with no chunks | `200`, `"chunk_count": 0` (and `"chunks": []`) |
+| database stopped | `503 Database is not available` |
+
+### C. SQL inspection
+
+```bash
+make inspect      # runs db/inspect.sql in psql (SELECT only)
+```
+
+| Need | SQL feature |
+|---|---|
+| each document with its chunks | `JOIN` |
+| chunks per document | `COUNT(c.id)` with `GROUP BY` |
+| one department / one document | `WHERE` |
+| keep documents with no chunks | `LEFT JOIN` |
+
+```sql
+SELECT d.id, d.filename, d.department, COUNT(c.id) AS chunk_count
+FROM documents AS d
+LEFT JOIN chunks AS c ON c.document_id = d.id
+GROUP BY d.id, d.filename, d.department
+ORDER BY d.id;
+```
+
+**Why LEFT JOIN:** a plain `JOIN` only returns documents that have at least one matching chunk, so a document that has not been chunked yet disappears. `LEFT JOIN` keeps every document; its chunk columns are `NULL`, and `COUNT(c.id)` counts only non-NULL values, so it shows `0`. The endpoint uses the same query. The table structure from Task 3.3 is unchanged.
+
+To see a document with zero chunks on a fresh database, add one: `INSERT INTO documents (id, filename, department) VALUES ('DOC-099', 'draft.txt', 'HR');`
+
+### D. Manual verification
+
+1. `make evaluate`: per-query results and Hit Rate@3 for both configurations (table above).
+2. `make up`, `make seed`, then `make inspect`: JOIN, COUNT, WHERE and LEFT JOIN results, including documents with `chunk_count = 0`.
+3. In `http://localhost:8000/docs`, call `GET /documents/{document_id}` with `DOC-001` and `include_chunks` false, then true; then `DOC-999` for the 404.
+4. `GET /health`, `POST /documents/chunk`, `POST /search`, `make inventory`, `make load` and `make check` still work.
