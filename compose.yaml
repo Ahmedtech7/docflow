@@ -5,15 +5,21 @@
 #   docker compose run --rm test     run the tests (tools profile, not started by "up")
 #   docker compose run --rm inventory
 services:
-  # Task 3.1: the HTTP API (GET /health). It does not use PostgreSQL yet.
+  # The HTTP API: GET /health, POST /documents/chunk, POST /search.
   api:
     build: .
     image: docflow
     command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
     ports:
       - "8000:8000"
+    # Task 3.3: POST /search reads chunks from PostgreSQL with these settings.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      POSTGRES_HOST: postgres
 
-  # Task 3.1: development database, ready for later tasks. No tables yet.
+  # Development database: documents and chunks tables (db/schema.sql).
   postgres:
     image: postgres:18-alpine
     # POSTGRES_DB, POSTGRES_USER and POSTGRES_PASSWORD come from .env (copy .env.example).

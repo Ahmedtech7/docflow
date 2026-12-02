@@ -7,6 +7,8 @@
 #   make report         validate INPUT and save reports/$(REPORT) on the host, in Docker
 #   make load           load and normalize the text of INPUT's accepted documents, in Docker
 #   make up / make down start / stop the API and PostgreSQL (data volume is kept)
+#   make psql           open psql in the postgres container (or pipe SQL into it)
+#   make seed           create the chunks table and store sample chunks (Task 3.3)
 #
 #   make format         format the Python files (changes files)
 #   make lint           check lint rules (never changes files)
@@ -24,7 +26,7 @@ REPORT ?= validation_report.json
 # --locked fails if uv.lock does not match pyproject.toml.
 RUFF = uv run --locked ruff
 
-.PHONY: build test inventory validate report load up down format lint format-check check
+.PHONY: build test inventory validate report load up down psql seed format lint format-check check
 
 build:
 	docker compose build
@@ -51,6 +53,14 @@ load: build
 up:
 	docker compose up --build -d
 	docker compose ps
+
+psql:
+	docker compose exec postgres sh -c 'exec psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+
+# Safe to run again: tables are created only if missing, existing rows are kept.
+seed:
+	docker compose exec -T postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < db/schema.sql
+	uv run --locked python seed_sql.py | docker compose exec -T postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
 # Keeps the pgdata volume. Delete it only on purpose: docker compose down -v
 down:

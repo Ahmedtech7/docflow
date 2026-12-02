@@ -548,3 +548,121 @@ WHERE department = 'HR';
 
 - `postgres` exits with "superuser password is not specified": create `.env` from `.env.example`.
 - Port 8000 already in use: stop the other program, or change `"8000:8000"` in `compose.yaml` to `"8001:8000"`.
+
+## Task 3.3 — Keyword Retrieval
+
+Search the stored document chunks by keyword. Three separate layers:
+
+| File | Job |
+|---|---|
+| `search.py` | `search(query, chunks, top_k)`: scores and sorts. No FastAPI, no database. |
+| `db.py` | `fetch_chunks()`: reads chunks and their document metadata with SQLAlchemy. |
+| `api.py` | `POST /search`: validates the request, calls `db.fetch_chunks()`, then `search()`. |
+
+### Matching and scoring rule
+
+- Query and chunk text are lowercased and split into words; punctuation is ignored (`Leave,` = `leave`). Whole words must match (`rec` does not match `receipts`). A repeated query word counts once.
+- **score** = how many *different* query words appear in the chunk. `"annual leave days"` scores `3.0` on "21 days of annual leave", but `"leave, leave, leave"` scores only `1.0`.
+- Chunks with score 0 are never returned, even if fewer than `top_k` results remain.
+- Order: highest score first; ties go to the chunk with more occurrences of the query words, then to `chunk_id` A-Z. The same search always returns the same order.
+- An empty query (or one with no words, like `?!`) and a `top_k` below 1 are rejected. An empty collection or a query with no matches returns `[]`.
+
+### Database setup
+
+The `documents` table is the one created in Task 3.2. `db/schema.sql` creates it only if it is missing, and adds the `chunks` table:
+
+```sql
+CREATE TABLE IF NOT EXISTS chunks (
+    id TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL REFERENCES documents (id),
+    chunk_index INTEGER NOT NULL,
+    content TEXT NOT NULL
+);
+```
+
+`document_id` is a **foreign key**: every chunk must belong to a document that exists, so the database itself blocks orphan chunks:
+
+```text
+INSERT INTO chunks VALUES ('NOPE-000', 'DOC-999', 0, 'orphan');
+ERROR:  insert or update on table "chunks" violates foreign key constraint "chunks_document_id_fkey"
+DETAIL:  Key (document_id)=(DOC-999) is not present in table "documents".
+```
+
+Store the sample chunks (two documents, chunked by the existing chunker with 12 words and 3 overlap):
+
+```bash
+make up      # API + PostgreSQL (needs .env, see Task 3.1)
+make seed    # runs db/schema.sql, then: uv run python seed_sql.py | psql
+```
+
+`seed_sql.py` only prints `INSERT` statements (`ON CONFLICT DO NOTHING`), so `make seed` is safe to run again. Chunk IDs look like `DOC-001-000` (document ID + chunk index).
+
+Look at the tables with `make psql`:
+
+```sql
+\dt
+SELECT id, filename, department FROM documents;
+SELECT id, document_id, chunk_index, content FROM chunks ORDER BY id;
+```
+
+The API container reads `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD` from `.env`; Compose sets `POSTGRES_HOST=postgres`.
+
+### `POST /search`
+
+```bash
+curl -X POST http://localhost:8000/search \
+  -H "Content-Type: application/json" \
+  -d '{"query": "annual leave days", "top_k": 3}'
+```
+
+```json
+{
+  "query": "annual leave days",
+  "results": [
+    {
+      "chunk_id": "DOC-001-000",
+      "document_id": "DOC-001",
+      "filename": "annual_leave_policy.txt",
+      "department": "HR",
+      "score": 3.0,
+      "content": "Annual Leave Policy Employees receive 30 days of paid annual leave per"
+    },
+    {
+      "chunk_id": "DOC-001-001",
+      "document_id": "DOC-001",
+      "filename": "annual_leave_policy.txt",
+      "department": "HR",
+      "score": 2.0,
+      "content": "annual leave per year. Leave requests must be submitted at least two"
+    },
+    {
+      "chunk_id": "DOC-002-000",
+      "document_id": "DOC-002",
+      "filename": "expense_reimbursement.md",
+      "department": "Finance",
+      "score": 1.0,
+      "content": "# Expense Reimbursement Submit receipts within 30 days. ## Approval - Up"
+    }
+  ]
+}
+```
+
+`top_k` defaults to 3 (allowed 1 to 50). You can also try it at `http://localhost:8000/docs`.
+
+| Request | Response |
+|---|---|
+| `top_k: 1` | only the best chunk |
+| query with no matching word | `200`, `"results": []` |
+| empty or whitespace query | `422` |
+| `top_k: 0` | `422` |
+| database stopped | `503 Database is not available` (`/health` still returns 200) |
+
+### Manual verification
+
+1. `make up`, `make seed`, then `make psql` and run the `SELECT`s above: 2 documents, 6 chunks.
+2. Search in `/docs`: `annual leave days` returns `DOC-001-000` (score 3), `DOC-001-001` (2), `DOC-002-000` (1).
+3. Try `top_k: 1`, `pizza party` (no match), `"   "` (empty) and `top_k: 0`.
+4. `docker compose restart api`, then search again: the same stored chunks are returned.
+5. `curl localhost:8000/health`, `POST /documents/chunk`, `make inventory` and `make check` still work.
+
+Keyword retrieval finds chunks that share the *same words* as the query. Semantic (vector) retrieval compares *meaning* using embeddings, so it could match "vacation" to "annual leave"; this task does not use it.
