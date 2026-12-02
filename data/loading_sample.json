@@ -1,0 +1,56 @@
+[
+  {
+    "id": "DOC-001",
+    "filename": "annual_leave_policy.txt",
+    "department": "HR",
+    "document_type": "txt",
+    "size_kb": 24,
+    "uploaded_at": "2026-10-05T09:30:00",
+    "file_path": "data/documents/annual_leave_policy.txt"
+  },
+  {
+    "id": "DOC-002",
+    "filename": "expense_reimbursement.md",
+    "department": "Finance",
+    "document_type": "md",
+    "size_kb": 18,
+    "uploaded_at": "2026-10-06T11:15:00",
+    "file_path": "data/documents/expense_reimbursement.md"
+  },
+  {
+    "id": "DOC-003",
+    "filename": "travel_policy.txt",
+    "department": "HR",
+    "document_type": "txt",
+    "size_kb": 12,
+    "uploaded_at": "2026-10-07T10:00:00",
+    "file_path": "data/documents/travel_policy.txt"
+  },
+  {
+    "id": "DOC-004",
+    "filename": "empty_notice.txt",
+    "department": "IT",
+    "document_type": "txt",
+    "size_kb": 1,
+    "uploaded_at": "2026-10-08T08:00:00",
+    "file_path": "data/documents/empty_notice.txt"
+  },
+  {
+    "id": "DOC-005",
+    "filename": "broken_encoding.txt",
+    "department": "Operations",
+    "document_type": "txt",
+    "size_kb": 1,
+    "uploaded_at": "2026-10-09T08:00:00",
+    "file_path": "data/documents/broken_encoding.txt"
+  },
+  {
+    "id": "DOC-006",
+    "filename": "contract.pdf",
+    "department": "Legal",
+    "document_type": "pdf",
+    "size_kb": 40,
+    "uploaded_at": "2026-10-10T08:00:00",
+    "file_path": "data/documents/contract.pdf"
+  }
+]

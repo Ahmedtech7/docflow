@@ -1,0 +1,550 @@
+# DocFlow — Document Inventory Utility
+
+A Python command-line utility that reads a local JSON document inventory and reports the total number of records, document counts by file type, and document counts by department.
+
+## Requirements
+
+- Python 3.14 or newer
+- [uv](https://docs.astral.sh/uv/) to install dependencies and run the API locally
+
+The CLI uses only the Python standard library. The API uses FastAPI and Uvicorn.
+
+## Run
+
+From the project root directory:
+
+```bash
+python3 inventory.py data/sample_metadata.json
+```
+
+On systems where `python` invokes Python 3, this also works:
+
+```bash
+python inventory.py data/sample_metadata.json
+```
+
+Pass a different local inventory file as the argument if needed.
+
+## Example output
+
+```text
+DocFlow - Document Inventory
+Total documents: 2
+
+By type:
+  md: 1
+  txt: 1
+
+By department:
+  Finance: 1
+  HR: 1
+```
+
+## Input format
+
+The JSON file must contain a top-level array of document objects. Each document must have string fields named `document_type` and `department`. Other metadata fields, such as `id`, `filename`, `size_kb`, `uploaded_at`, and `file_path`, are allowed but are not used for counting. Every record is counted once, even if IDs are repeated. All file types are counted, including formats not otherwise supported by DocFlow.
+
+## Error handling
+
+The utility shows useful errors and exits with a nonzero status when an input file does not exist, is malformed JSON, has a non-array root, or has malformed document records. An empty array produces `Total documents: 0` and empty group sections.
+
+## Verify
+
+From the project root:
+
+```bash
+python3 inventory.py data/sample_metadata.json
+python3 inventory.py data/does_not_exist.json
+```
+
+For further checks, create a temporary local JSON file containing `[]`, another containing `{}`, and another containing `{ invalid }`, then run each through the same command. Missing/invalid inputs should print an error and exit unsuccessfully; the empty array should print a zero-document summary.
+
+The utility only reads inventory files and never modifies them.
+
+
+## Task 1.2 - Document Validation
+
+DocFlow now supports document metadata validation.
+
+### Run Inventory (Task 1.1)
+
+```bash
+python3 inventory.py data/sample_metadata.json
+```
+
+### Run Validation (Task 1.2)
+
+```bash
+python3 inventory.py --validate data/validation_sample.json
+```
+
+### Validation Rules
+
+- All seven required fields must be present.
+- Text fields must contain non-empty strings.
+- Document IDs must be unique (case-insensitive).
+- Only txt and md file types are supported.
+- Filename extensions must match document types.
+- File size must be greater than 0 and at most 5120 KB.
+- Upload dates must be valid ISO 8601 date-times.
+- File paths must be relative and within data/documents/.
+- Every applicable rejection reason is reported.
+
+### Example Validation Output
+
+```text
+DocFlow - Document Validation
+Documents inspected: 5
+Accepted: 2
+Rejected: 3
+```
+
+### Notes
+
+Validation only checks metadata. It does not check whether document files exist.
+
+
+
+
+## Task 1.3 — Reporting CLI
+
+Task 1.3 adds JSON report export using `reporting.py`.
+
+The reporting utility reuses the inventory and validation
+functions from `inventory.py` without duplicating them.
+
+### Display inventory
+
+```bash
+python3 reporting.py data/sample_metadata.json
+```
+
+### Validate documents
+
+```bash
+python3 reporting.py data/validation_sample.json --validate
+```
+
+### Export inventory report
+
+```bash
+python3 reporting.py data/sample_metadata.json --output reports/inventory.json
+```
+
+### Export validation report
+
+```bash
+python3 reporting.py data/validation_sample.json --validate --output reports/validation.json
+```
+
+### Help
+
+```bash
+python3 reporting.py --help
+```
+
+### Report contents
+
+Inventory reports include total documents and counts by type
+and department.
+
+Validation reports include total, accepted, and rejected
+document counts, plus each rejected record's index, ID,
+and rejection reasons.
+
+### Error handling
+
+The reporting utility prevents overwriting the input JSON
+file and returns a nonzero exit code when an error occurs.
+
+
+
+## Task 2.2 — Automated Tests
+
+The test suite uses [pytest](https://docs.pytest.org/) and synthetic data only.
+
+### Setup
+
+Dependencies are managed with [uv](https://docs.astral.sh/uv/). pytest is in the `dev` dependency group in `pyproject.toml`, and exact versions are locked in `uv.lock`.
+
+```bash
+uv sync
+```
+
+### Run
+
+From the repository root:
+
+```bash
+uv run pytest
+```
+
+Add `-v` to see each test name. Configuration lives in `pytest.ini`.
+
+### What is covered
+
+| File | Area |
+|---|---|
+| `tests/test_loading.py` | Valid, empty, missing, malformed and non-array JSON |
+| `tests/test_summary.py` | Totals and counts by type and department; malformed records |
+| `tests/test_validation.py` | Every metadata rule, including size and path boundaries |
+| `tests/test_duplicates.py` | Case-insensitive duplicate IDs and accepted/rejected totals |
+| `tests/test_reports.py` | Report structure, counts, rejection details, deterministic output, safe saving |
+| `tests/test_cli.py` | Exit codes, `--output` forms, overwrite protection, error messages |
+
+Tests named `test_regression_bug_a/b/c_*` protect the Task 2.1 fixes described in `docs/debugging-log.md`.
+
+Every test writes to its own temporary folder, so the suite does not change files in `data/` or `reports/`, and it can run repeatedly in any order.
+
+## Task 2.3 — Docker
+
+Run DocFlow and its tests without installing Python or pytest on your machine. You only need **Docker**.
+
+### Build the image
+
+```bash
+docker build -t docflow .
+```
+
+### Run the tests
+
+```bash
+docker run --rm docflow python -m pytest
+```
+
+The full pytest suite runs inside the container, including the Task 2.1 regression tests.
+
+### Run the CLI
+
+Inventory summary of the sample data (the image's default command):
+
+```bash
+docker run --rm docflow
+```
+
+Inventory or validation of a file from your machine:
+
+```bash
+docker run --rm -v "$PWD/data:/app/data:ro" docflow python inventory.py data/sample_metadata.json
+docker run --rm -v "$PWD/data:/app/data:ro" docflow python inventory.py data/validation_sample.json --validate
+```
+
+### Example: validate an inventory and export a report to the host
+
+```bash
+mkdir -p reports
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  -v "$PWD/data:/app/data:ro" \
+  -v "$PWD/reports:/app/reports" \
+  docflow python inventory.py data/validation_sample.json --validate --output reports/validation_report.json
+cat reports/validation_report.json
+```
+
+The CLI prints `Report saved to: /app/reports/validation_report.json`. That is the path inside the container, and it is the same file as `reports/validation_report.json` on your machine.
+
+To use your own inventory, put the file in `data/` and pass its path.
+
+### Docker Compose
+
+`compose.yaml` saves the run settings (mounts and commands), so you do not need to type them each time:
+
+```bash
+docker compose build                  # build the image
+docker compose run --rm test          # run the tests
+docker compose run --rm inventory     # inventory summary of the sample data
+mkdir -p reports
+docker compose run --rm inventory python inventory.py data/validation_sample.json --validate --output reports/validation_report.json
+```
+
+### How files move between the host and the container
+
+| Host folder | Container folder | Mode | Why |
+|---|---|---|---|
+| `data/` | `/app/data` | read-only (`:ro`) | the container reads your input files; it cannot change them |
+| `reports/` | `/app/reports` | read-write | reports are written to your machine |
+
+`--rm` deletes each container when it exits. Reports survive because they are written to the mounted host folder, not inside the container. `--user` writes report files as your host user instead of root.
+
+The test command mounts nothing. It tests the code copied into the image, and every test writes only to its own temporary folder.
+
+### Image details
+
+- Base image: `python:3.14-slim`, the same Python version used locally.
+- Working directory: `/app`, so relative paths such as `data/` and `tests/` work exactly as they do locally.
+- Dependencies are installed with uv from `pyproject.toml` and `uv.lock` into `/app/.venv`, which is on `PATH`.
+- Runs as a non-root user.
+- `.dockerignore` keeps git data, caches, virtual environments, generated reports and secret files out of the image.
+
+### Dependency versions
+
+Dependencies are managed with uv:
+
+- The CLI uses only the Python standard library. FastAPI and Uvicorn are application dependencies for the API.
+- pytest is in the `dev` dependency group: `pytest==9.0.3`.
+- `uv.lock` pins the exact version of every package, including pytest's own dependencies.
+- The image installs them with `uv sync --locked`, which fails the build if `uv.lock` does not match `pyproject.toml`, so every build gets the same versions.
+- The uv binary itself is pinned to `0.13.8` in the `Dockerfile`.
+
+To upgrade pytest, change the version in `pyproject.toml`, run `uv lock`, and rebuild the image.
+
+### Exit codes
+
+`docker run` returns the exit code of the command inside the container:
+
+- A missing or invalid input file prints `Error: ...` and exits with 1.
+- A failing test makes `pytest` exit with 1.
+
+Check it with `echo $?` after any command.
+
+### Troubleshooting
+
+- `Cannot connect to the Docker daemon`: start Docker Desktop and retry.
+- `docker-credential-desktop: executable file not found` (macOS): add Docker's tools to your PATH:
+
+  ```bash
+  export PATH="$PATH:/Applications/Docker.app/Contents/Resources/bin"
+  ```
+
+## Task 2.4 — Code Quality Checks and CI
+
+[Ruff](https://docs.astral.sh/ruff/) checks formatting and lint rules. The same checks run locally, before each commit (pre-commit), and on every pull request (GitHub Actions).
+
+| Check | What it finds | Example |
+|---|---|---|
+| Formatting | Code layout | Spacing, line breaks, quotes |
+| Linting | Likely mistakes and unused code | An unused import |
+| Testing | Wrong behaviour | A failing pytest assertion |
+
+### Setup
+
+You need [uv](https://docs.astral.sh/uv/) for the Ruff commands and Docker for the test commands.
+
+```bash
+uv sync                       # installs Ruff, pytest and pre-commit (dev group)
+uv run pre-commit install     # runs the checks before every git commit
+```
+
+Tool versions are pinned in `pyproject.toml` (`ruff==0.17.6`, `pre-commit==4.7.0`, `pytest==9.0.3`) and locked in `uv.lock`. Ruff settings are in `[tool.ruff]` in `pyproject.toml`.
+
+### Commands
+
+```bash
+make format         # formats the Python files and sorts imports (changes files)
+make lint           # checks lint rules (never changes files)
+make format-check   # checks formatting (never changes files; fails if a file needs formatting)
+make test           # rebuilds the image if needed and runs pytest in Docker
+make check          # lint + format-check + test
+```
+
+Typical workflow before opening a pull request:
+
+```bash
+make format
+make lint
+make test
+```
+
+The Task 2.3 commands still work: `make build`, `make inventory`, `make validate` and `make report`.
+
+### Pre-commit hooks
+
+`.pre-commit-config.yaml` runs `ruff format` and `ruff check` on the staged Python files when you run `git commit`. If a hook fails, the commit stops. If `ruff format` changed a file, stage it again and commit.
+
+Run the hooks by hand on every file:
+
+```bash
+uv run pre-commit run --all-files
+```
+
+The hooks use the Ruff version from `uv.lock` and need no network services or credentials.
+
+### Continuous integration
+
+`.github/workflows/checks.yml` runs on every pull request when it is opened or updated. Its steps are:
+
+1. Install uv `0.13.8` and the locked dev tools (`uv sync --locked`).
+2. `make lint`.
+3. `make format-check`.
+4. `make test` (pytest in Docker).
+
+CI never edits files: it uses only the checking commands. Pre-commit hooks can be skipped or not installed, so CI is the check every pull request must pass.
+
+### Troubleshooting a failed check
+
+On the pull request, open **Checks**, then the failed step. The step name tells you which check failed.
+
+| Failed step | What to do |
+|---|---|
+| Lint | Read the rule code and line, for example `F401 'os' imported but unused --> inventory.py:9`. Fix it, then run `make lint`. |
+| Format check | The log shows a diff of the expected layout. Run `make format`, then commit the changes. |
+| Tests | Find the `FAILED tests/...` line and the `E` lines above it. Reproduce with `make test`, or faster with `uv run pytest tests/<file>.py -v`. |
+| `uv sync --locked` | `uv.lock` does not match `pyproject.toml`. Run `uv lock` and commit `uv.lock`. |
+
+Run `make check` before pushing to catch all three locally.
+
+## Task 3.1 — Document Text Loading, API and PostgreSQL
+
+### A. Load document text
+
+`--load` reads the `.txt` and `.md` files of the records that pass metadata validation, and prints the result as JSON. Source files are only read, never changed.
+
+```bash
+uv run python inventory.py data/loading_sample.json --load
+make load INPUT=data/loading_sample.json      # same, in Docker
+```
+
+Each loaded document has `document_id`, `filename`, `department`, `source` and the normalized `content`:
+
+```json
+{
+  "document_id": "DOC-001",
+  "filename": "annual_leave_policy.txt",
+  "department": "HR",
+  "source": "data/documents/annual_leave_policy.txt",
+  "content": "Annual Leave Policy\n\nEmployees receive 30 days of paid annual leave per year.\n\n..."
+}
+```
+
+**Normalization:** line endings become `\n`, spaces at line ends are removed, three or more line breaks become one empty line (so paragraphs and Markdown headings stay separate), and the text is trimmed.
+
+**Errors:** a bad file never stops the batch. It is listed under `failed` with a reason, and the other documents still load:
+
+| Problem | Reason in the output |
+|---|---|
+| File does not exist | `File not found` |
+| No permission or not a regular file | `Cannot read file: ...` |
+| Not UTF-8 | `File is not valid UTF-8 text` |
+| Only whitespace | `File is empty` |
+
+Records that fail metadata validation are not opened; they are counted in `skipped_invalid_metadata`.
+
+`data/loading_sample.json` shows every case: two good files (TXT and Markdown), one missing, one empty, one with invalid encoding, and one record with invalid metadata (a PDF).
+
+The logic is in `loader.py` (`load_documents()` returns data and never prints). `inventory.py --load` only prints it. Python entry point:
+
+```python
+from inventory import load_inventory
+from loader import load_documents
+
+result = load_documents(load_inventory("data/loading_sample.json"))
+```
+
+### B. API: health (Task 3.1) and document chunking (Task 3.2)
+
+`api.py` provides a health check and a document chunking endpoint. Run the server locally with:
+
+```bash
+uv sync
+uv run uvicorn api:app --reload
+```
+
+`GET /health` returns HTTP 200 and `{"status": "ok"}`. Use `POST /documents/chunk` to split document text. `chunk_size` and `chunk_overlap` are measured in words; both are optional, with defaults of 100 and 20.
+
+Example request:
+
+```bash
+curl -X POST http://127.0.0.1:8000/documents/chunk \
+  -H "Content-Type: application/json" \
+  -d '{
+    "document_id": "DOC-001",
+    "filename": "policy.txt",
+    "department": "HR",
+    "content": "Employees receive paid annual leave each year.",
+    "chunk_size": 5,
+    "chunk_overlap": 2
+  }'
+```
+
+Example response:
+
+```json
+{
+  "chunks": [
+    {
+      "document_id": "DOC-001",
+      "chunk_index": 0,
+      "content": "Employees receive paid annual leave",
+      "filename": "policy.txt",
+      "department": "HR"
+    },
+    {
+      "document_id": "DOC-001",
+      "chunk_index": 1,
+      "content": "annual leave each year.",
+      "filename": "policy.txt",
+      "department": "HR"
+    }
+  ],
+  "total_chunks": 2
+}
+```
+
+An empty or whitespace-only `content` returns `{"chunks": [], "total_chunks": 0}`. Invalid chunk parameters (a non-positive `chunk_size`, negative `chunk_overlap`, or overlap greater than or equal to size) are rejected with HTTP 422. Open `http://127.0.0.1:8000/docs` to try the endpoint in the interactive API docs.
+
+### C. PostgreSQL in Docker Compose
+
+```bash
+cp .env.example .env     # once; set your own development password
+make up                  # docker compose up --build -d, then docker compose ps
+curl http://localhost:8000/health
+docker compose logs postgres
+make down                # stops the services; the database volume is kept
+```
+
+- Settings come from `.env` (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`). `.env` is git-ignored; `.env.example` is the committed template.
+- The `pgdata` named volume keeps the data after `docker compose down`. Only `docker compose down -v` deletes it.
+- The health check runs `pg_isready`. `docker compose ps` shows `(healthy)` when PostgreSQL accepts connections.
+- The FastAPI app is not connected to PostgreSQL yet. The SQL below is run manually in PostgreSQL and does not affect the API.
+
+#### Create and query a `documents` table
+
+After creating `.env` from `.env.example` and starting PostgreSQL, connect with the container's configured user and database:
+
+```bash
+docker compose exec postgres sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+Then run these SQL commands in the `psql` prompt:
+
+```sql
+CREATE TABLE documents (
+    document_id TEXT PRIMARY KEY,
+    filename TEXT NOT NULL,
+    department TEXT NOT NULL,
+    content TEXT NOT NULL
+);
+
+INSERT INTO documents (document_id, filename, department, content)
+VALUES (
+    'DOC-001',
+    'policy.txt',
+    'HR',
+    'Employees receive paid annual leave each year.'
+);
+
+SELECT document_id, filename, department, content
+FROM documents;
+```
+
+A **table** organizes related data; each **row** is one document, and each **column** is an attribute such as `filename` or `content`. The **primary key** uniquely identifies a row, so `document_id` cannot be duplicated. `INSERT` adds rows, while `SELECT` reads rows and columns. `WHERE` can filter which rows are returned:
+
+```sql
+SELECT document_id, filename
+FROM documents
+WHERE department = 'HR';
+```
+
+`chunk_overlap` repeats a small number of words at the boundary between neighboring chunks. This keeps phrases and context together when a sentence or idea crosses a boundary, improving retrieval-augmented generation (RAG) matching. Larger overlaps create more repeated text and more chunks, so choose an overlap smaller than `chunk_size`.
+
+`docker compose up` starts only `api` and `postgres`. The `inventory` and `test` services are in the `tools` profile, so they run only when called: `make test`, `make inventory`, `make load`.
+
+| Container | Role |
+|---|---|
+| `api` | Runs our code (the DocFlow image). Stateless: it can be deleted and recreated any time. |
+| `postgres` | Runs the official PostgreSQL image. Stateful: its data lives in the `pgdata` volume. |
+
+### Troubleshooting
+
+- `postgres` exits with "superuser password is not specified": create `.env` from `.env.example`.
+- Port 8000 already in use: stop the other program, or change `"8000:8000"` in `compose.yaml` to `"8001:8000"`.

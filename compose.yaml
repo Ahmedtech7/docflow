@@ -1,0 +1,50 @@
+# How to run DocFlow. The Dockerfile says how to build the image.
+#
+#   docker compose up --build        start the API and PostgreSQL
+#   docker compose ps                show running services and health
+#   docker compose run --rm test     run the tests (tools profile, not started by "up")
+#   docker compose run --rm inventory
+services:
+  # Task 3.1: the HTTP API (GET /health). It does not use PostgreSQL yet.
+  api:
+    build: .
+    image: docflow
+    command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+
+  # Task 3.1: development database, ready for later tasks. No tables yet.
+  postgres:
+    image: postgres:18-alpine
+    # POSTGRES_DB, POSTGRES_USER and POSTGRES_PASSWORD come from .env (copy .env.example).
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      # Named volume: the data survives container recreation and "docker compose down".
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # The CLI: docker compose run --rm inventory
+  inventory:
+    build: .
+    image: docflow
+    profiles: ["tools"]
+    volumes:
+      - ./data:/app/data:ro
+      - ./reports:/app/reports
+
+  # The test suite: docker compose run --rm test
+  # No volumes: it tests the code copied into the image.
+  test:
+    build: .
+    image: docflow
+    profiles: ["tools"]
+    command: ["python", "-m", "pytest"]
+
+volumes:
+  pgdata:
