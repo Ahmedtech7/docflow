@@ -15,6 +15,8 @@ from loader import chunk_document
 app = FastAPI(title="DocFlow API")
 
 
+# نموذج الطلب يحدد الحقول المطلوبة والاختيارية وقواعد حجم الجزء والتداخل.
+# يرفض Pydantic القيم غير الصالحة تلقائيًا باستجابة HTTP 422.
 class ChunkRequest(BaseModel):
     document_id: str
     content: str
@@ -30,6 +32,7 @@ class ChunkRequest(BaseModel):
         return self
 
 
+# نماذج الاستجابة تصف الأجزاء الناتجة وعددها.
 class Chunk(BaseModel):
     document_id: str
     chunk_index: int
@@ -51,6 +54,7 @@ def health():
 
 @app.post("/documents/chunk", response_model=ChunkResponse, response_model_exclude_none=True)
 def chunk_documents(request: ChunkRequest):
+    # بعد تحقق الطلب، نستدعي منطق التقسيم ونعيد الأجزاء مع عددها.
     chunks = chunk_document(
         request.model_dump(exclude_none=True),
         chunk_size=request.chunk_size,

@@ -27,6 +27,7 @@ def normalize_text(text):
 
 def chunk_document(document, chunk_size=100, chunk_overlap=20):
     """Split a loaded document into word-based chunks with overlapping context."""
+    # حجم الجزء موجب، والتداخل غير سالب وأصغر من حجم الجزء.
     if not isinstance(chunk_size, int) or isinstance(chunk_size, bool):
         raise ValueError("chunk_size must be an integer")
     if chunk_size <= 0:
@@ -38,15 +39,18 @@ def chunk_document(document, chunk_size=100, chunk_overlap=20):
     if chunk_overlap >= chunk_size:
         raise ValueError("chunk_overlap must be less than chunk_size")
 
+    # تقسيم النص على الكلمات يجعل المحتوى الفارغ أو المكوّن من مسافات بلا أجزاء.
     words = document["content"].split()
     if not words:
         return []
 
+    # يضمن الحجم الأصغر جزءًا واحدًا، والخطوة الموجبة تمنع الدوران بلا نهاية.
     step_size = chunk_size - chunk_overlap
     chunks = []
     start = 0
     while start < len(words):
         end = min(start + chunk_size, len(words))
+        # نحفظ معرّف المستند ورقم الجزء، ثم نضيف بيانات الملف الاختيارية.
         chunk = {
             "document_id": document["document_id"],
             "chunk_index": len(chunks),
@@ -57,6 +61,7 @@ def chunk_document(document, chunk_size=100, chunk_overlap=20):
                 chunk[field] = document[field]
         chunks.append(chunk)
 
+        # التوقف عند آخر كلمة يمنع إنشاء جزء أخير مكرر أو فارغ.
         if end == len(words):
             break
         start += step_size

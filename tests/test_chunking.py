@@ -8,6 +8,7 @@ def make_document(content, **metadata):
     return {"document_id": "DOC-001", "content": content, **metadata}
 
 
+# يتحقق من التداخل وحفظ بيانات المستند وترقيم الأجزاء.
 def test_chunk_document_splits_words_with_overlap_and_metadata():
     document = make_document(
         "one two three four five six seven",
@@ -35,11 +36,13 @@ def test_chunk_document_splits_words_with_overlap_and_metadata():
     ]
 
 
+# يتحقق من أن النص الفارغ أو المؤلف من مسافات لا ينتج أجزاء.
 @pytest.mark.parametrize("content", ["", " \n\t  "])
 def test_empty_content_has_no_chunks(content):
     assert chunk_document(make_document(content)) == []
 
 
+# يتحقق من وضع النص الأقصر من حجم الجزء في جزء واحد.
 def test_content_shorter_than_chunk_size_has_one_chunk():
     assert chunk_document(make_document("one two three"), chunk_size=4, chunk_overlap=0) == [
         {
@@ -50,6 +53,7 @@ def test_content_shorter_than_chunk_size_has_one_chunk():
     ]
 
 
+# يتحقق من عدم تكرار جزء إضافي عند نهاية المحتوى تمامًا.
 def test_content_ending_on_chunk_boundary_has_no_duplicate_trailing_chunks():
     words = " ".join(f"word{i}" for i in range(8))
 
@@ -63,6 +67,7 @@ def test_content_ending_on_chunk_boundary_has_no_duplicate_trailing_chunks():
     assert [chunk["chunk_index"] for chunk in chunks] == [0, 1, 2]
 
 
+# يتحقق من رفض أحجام الأجزاء أو التداخلات غير الصالحة في الدالة.
 @pytest.mark.parametrize(
     ("chunk_size", "chunk_overlap", "message"),
     [
@@ -81,6 +86,7 @@ def test_invalid_chunk_parameters_raise_value_error(chunk_size, chunk_overlap, m
         )
 
 
+# يتحقق من رفض نموذج API لإعدادات التقسيم غير الصالحة.
 @pytest.mark.parametrize(
     ("chunk_size", "chunk_overlap"),
     [(0, 0), (4, -1), (4, 4)],
