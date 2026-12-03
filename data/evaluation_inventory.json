@@ -1,0 +1,65 @@
+[
+  {
+    "id": "DOC-001",
+    "filename": "annual_leave_policy.txt",
+    "department": "HR",
+    "document_type": "txt",
+    "size_kb": 24,
+    "uploaded_at": "2026-10-05T09:30:00",
+    "file_path": "data/documents/annual_leave_policy.txt"
+  },
+  {
+    "id": "DOC-002",
+    "filename": "expense_reimbursement.md",
+    "department": "Finance",
+    "document_type": "md",
+    "size_kb": 18,
+    "uploaded_at": "2026-10-06T11:15:00",
+    "file_path": "data/documents/expense_reimbursement.md"
+  },
+  {
+    "id": "DOC-007",
+    "filename": "remote_work_policy.txt",
+    "department": "HR",
+    "document_type": "txt",
+    "size_kb": 8,
+    "uploaded_at": "2026-11-10T09:00:00",
+    "file_path": "data/documents/remote_work_policy.txt"
+  },
+  {
+    "id": "DOC-008",
+    "filename": "it_equipment_requests.md",
+    "department": "IT",
+    "document_type": "md",
+    "size_kb": 6,
+    "uploaded_at": "2026-11-11T09:00:00",
+    "file_path": "data/documents/it_equipment_requests.md"
+  },
+  {
+    "id": "DOC-009",
+    "filename": "account_security.md",
+    "department": "IT",
+    "document_type": "md",
+    "size_kb": 5,
+    "uploaded_at": "2026-11-12T09:00:00",
+    "file_path": "data/documents/account_security.md"
+  },
+  {
+    "id": "DOC-010",
+    "filename": "business_travel_policy.txt",
+    "department": "Finance",
+    "document_type": "txt",
+    "size_kb": 6,
+    "uploaded_at": "2026-11-13T09:00:00",
+    "file_path": "data/documents/business_travel_policy.txt"
+  },
+  {
+    "id": "DOC-011",
+    "filename": "office_safety_procedures.txt",
+    "department": "Operations",
+    "document_type": "txt",
+    "size_kb": 5,
+    "uploaded_at": "2026-11-14T09:00:00",
+    "file_path": "data/documents/office_safety_procedures.txt"
+  }
+]
