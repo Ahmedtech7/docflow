@@ -787,3 +787,127 @@ To see a document with zero chunks on a fresh database, add one: `INSERT INTO do
 2. `make up`, `make seed`, then `make inspect`: JOIN, COUNT, WHERE and LEFT JOIN results, including documents with `chunk_count = 0`.
 3. In `http://localhost:8000/docs`, call `GET /documents/{document_id}` with `DOC-001` and `include_chunks` false, then true; then `DOC-999` for the 404.
 4. `GET /health`, `POST /documents/chunk`, `POST /search`, `make inventory`, `make load` and `make check` still work.
+
+## Task 4.1 — LLM Client
+
+One reusable place where DocFlow talks to a large language model, ready for answer generation in a later task. This task builds only the client: no RAG answers, no `/ask` endpoint.
+
+| File | Job |
+|---|---|
+| `llm.py` | `LLMClient` (real, over HTTP), `FakeLLMClient` (no network), `LLMResult` and the exception types. No FastAPI or database code |
+| `config.py` | `Settings`: one Pydantic settings class that reads `LLM_*` from the environment or `.env` |
+| `ask_llm.py` | CLI: send one prompt and print the answer (`make ask`) |
+| `api.py` | `get_llm_client` dependency and `GET /llm/status` |
+| `api_fake.py` | The same API with the client replaced by `FakeLLMClient` (`make fake-api`) |
+| `db/practice_4_1.sql` | `UPDATE`, transaction rollback, `DELETE` and the foreign-key error (`make practice`) |
+
+### Setup
+
+The provider is [Groq](https://console.groq.com), which uses the OpenAI chat-completions format. Create a **development key with a spending limit**, then add it to `.env` (git ignores this file):
+
+```bash
+cp .env.example .env     # only if you have no .env yet; otherwise copy the LLM_* lines
+```
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LLM_API_KEY` | none | Secret key. Lives only in `.env`; never committed, printed or logged |
+| `LLM_MODEL` | `qwen/qwen3.8-27b` | Model name sent with every request |
+| `LLM_BASE_URL` | `https://api.groq.com/openai/v1` | Provider address; any OpenAI-compatible API works |
+| `LLM_TIMEOUT_SECONDS` | `30` | Maximum wait for one request (must be > 0) |
+| `LLM_MAX_RETRIES` | `2` | Extra attempts for temporary failures (0–5) |
+
+Real environment variables win over `.env`, so one value can be changed for a single run: `LLM_TIMEOUT_SECONDS=0.001 make ask`.
+
+### Client design
+
+```python
+from config import get_settings
+from llm import LLMClient
+
+client = LLMClient.from_settings(get_settings())
+result = client.generate(
+    "Say hello.", system_prompt="Answer in five words.", temperature=0.2, max_tokens=512
+)
+result.text, result.model, result.latency_seconds, result.total_tokens
+```
+
+- **Interface:** `generate(prompt, system_prompt=None, temperature=0.2, max_tokens=512)` returns an `LLMResult` (`text`, `model`, `latency_seconds`, and `prompt_tokens`, `completion_tokens`, `total_tokens` when the provider reports them). `temperature` controls randomness (0 = focused and repeatable). `max_tokens` caps the answer length.
+- **Before any network call:** an empty or whitespace-only prompt raises `LLMInputError`, and a missing key raises `LLMConfigError`.
+- **Timeout:** every request has an explicit timeout (`LLM_TIMEOUT_SECONDS`).
+- **Retries:** only temporary failures are retried: timeouts, network errors, HTTP 429 (rate limit) and HTTP 500/502/503/504. At most `LLM_MAX_RETRIES` extra attempts, waiting 1s, 2s, 4s, … (exponential backoff). HTTP 401 (bad key), 400 (invalid request) and other errors fail at once, because retrying would give the same answer.
+- **Exceptions:** everything raised is an `LLMError`: `LLMConfigError`, `LLMInputError`, `LLMTimeoutError` or `LLMProviderError` (with `status_code`). Callers never see `httpx` errors.
+- **Why plain HTTP (`httpx`) and not the SDK:** the retry and timeout rules are written and visible in our code, there is one small dependency, and switching to another OpenAI-compatible provider only means changing `LLM_BASE_URL`. No orchestration framework is used.
+- **Fake client:** `FakeLLMClient` has the same `generate()` and returns a fixed answer, so code can run without a key or network. The existing tests never call the provider.
+
+### CLI
+
+```bash
+make ask PROMPT="Explain in one sentence what a document chunk is."
+uv run python ask_llm.py "Hello" --system "Answer in Arabic." --temperature 0 --max-tokens 100
+uv run python ask_llm.py "Hello" --fake
+```
+
+Success prints the answer, then `model:`, `latency:` and `tokens:`, and exits with `0`. Every failure prints one clear line to stderr and exits with `1`:
+
+| Case | Command | Output |
+|---|---|---|
+| missing key | `LLM_API_KEY= make ask` | `Error: LLMConfigError: LLM_API_KEY is not set. Add it to .env (see .env.example).` |
+| empty prompt | `make ask PROMPT="   "` | `Error: LLMInputError: prompt must not be empty` |
+| tiny timeout | `LLM_TIMEOUT_SECONDS=0.001 make ask` | `Error: LLMTimeoutError: no answer within 0.001s (tried 3 time(s))` |
+| wrong key | `LLM_API_KEY=wrong make ask` | `Error: LLMProviderError: provider returned HTTP 401: Invalid API Key` |
+| invalid setting | `LLM_TIMEOUT_SECONDS=abc make ask` | `Error: invalid settings: LLM_TIMEOUT_SECONDS` |
+
+### `GET /llm/status`
+
+Shows the configured model, the timeout and whether a key is set. It never calls the provider and never returns the key. The client comes from the `get_llm_client` dependency (`Depends`), not from code inside the route. `@lru_cache` makes it one shared client for the whole app: it is created on the first request and reused by every request after, instead of a new object per request.
+
+```json
+{"model": "qwen/qwen3.8-27b", "timeout_seconds": 30.0, "api_key_configured": true}
+```
+
+**Dependency override:** `api_fake.py` sets `app.dependency_overrides[get_llm_client]` to a `FakeLLMClient`, so the same route runs with no key and no network:
+
+```bash
+make fake-api        # http://127.0.0.1:8001/docs
+```
+
+```json
+{"model": "fake-model", "timeout_seconds": 0.0, "api_key_configured": false}
+```
+
+### PostgreSQL: changing and removing rows
+
+```bash
+make practice        # or: make psql, then paste the blocks of db/practice_4_1.sql one by one
+```
+
+Only the throwaway documents `DOC-TEST` and `DOC-TEST-2` are changed; the script removes them at the end.
+
+```sql
+INSERT INTO documents (id, filename, department) VALUES ('DOC-TEST', 'test_policy.txt', 'Testing');
+UPDATE documents SET department = 'QA' WHERE id = 'DOC-TEST';     -- UPDATE 1
+
+BEGIN;
+UPDATE documents SET department = 'OOPS';                         -- UPDATE 5: every row
+SELECT id, department FROM documents ORDER BY id;                 -- all OOPS
+ROLLBACK;                                                          -- all back to normal
+
+DELETE FROM documents WHERE id = 'DOC-TEST';                      -- DELETE 1
+DELETE FROM documents WHERE id = 'DOC-TEST-2';                    -- has a chunk:
+-- ERROR: update or delete on table "documents" violates foreign key constraint
+-- "chunks_document_id_fkey" on table "chunks"
+-- DETAIL: Key (id)=(DOC-TEST-2) is still referenced from table "chunks".
+```
+
+- **`UPDATE` without `WHERE`** changes every row in the table. Outside a transaction it is saved at once and cannot be undone.
+- **Transaction:** a group of statements that succeeds or fails as one unit. `BEGIN` starts it, `COMMIT` saves all of it, and `ROLLBACK` throws all of it away. Other sessions do not see the changes until `COMMIT`.
+- **Foreign-key error:** `chunks.document_id` references `documents.id`. Deleting a document that still has chunks would leave chunks pointing at nothing, so PostgreSQL refuses. Delete the chunks first, then the document.
+
+### Manual verification
+
+1. Add a dev key to `.env`, then `make ask`: shows the answer, the model and the latency.
+2. The failure cases in the CLI table above: each prints one clear error and exits with `1` (`echo $?`). The key never appears in any output or in `docker compose logs api`.
+3. `make up`, then `GET /llm/status` in `http://localhost:8000/docs` with and without `LLM_API_KEY` in `.env` (restart with `make up` after changing it). Then `make fake-api` and the same call on port 8001.
+4. `make practice`: the `UPDATE`, the rollback, the `DELETE` and the foreign-key error.
+5. `GET /health`, `POST /documents/chunk`, `POST /search`, `make inventory`, `make load` and `make check` still work.

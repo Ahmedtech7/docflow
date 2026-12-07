@@ -5,7 +5,7 @@
 #   docker compose run --rm test     run the tests (tools profile, not started by "up")
 #   docker compose run --rm inventory
 services:
-  # The HTTP API: GET /health, POST /documents/chunk, POST /search.
+  # The HTTP API: GET /health, POST /documents/chunk, POST /search, GET /llm/status.
   api:
     build: .
     image: docflow
@@ -13,6 +13,7 @@ services:
     ports:
       - "8000:8000"
     # Task 3.3: POST /search reads chunks from PostgreSQL with these settings.
+    # Task 4.1: GET /llm/status reads the LLM_* settings from the same .env.
     env_file:
       - path: .env
         required: false
