@@ -2,17 +2,23 @@
 
 GET /health does not use PostgreSQL, so it stays healthy even if the
 database is down. POST /search reads stored chunks from PostgreSQL (Task 3.3).
+GET /llm/status shows the LLM settings without calling the provider (Task 4.1).
 GET /documents/{document_id} shows a stored document and its chunk count (Task 3.4).
 
 Run locally:  uv run uvicorn api:app --reload
 Then open:    http://127.0.0.1:8000/health  or  http://127.0.0.1:8000/docs
 """
 
-from fastapi import FastAPI, HTTPException
+from functools import lru_cache
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 
 import db
+from config import get_settings
+from llm import LLMClient
 from loader import chunk_document
 from search import search
 
@@ -141,3 +147,27 @@ def get_document(document_id: str, include_chunks: bool = False):
     if document is None:
         raise HTTPException(status_code=404, detail=f"Document {document_id} not found")
     return document
+
+
+# Built in a dependency so tests can swap it via app.dependency_overrides;
+# lru_cache makes the whole app share one client.
+@lru_cache
+def get_llm_client():
+    return LLMClient.from_settings(get_settings())
+
+
+class LLMStatus(BaseModel):
+    model: str = Field(examples=["qwen/qwen3.8-27b"])
+    timeout_seconds: float = Field(examples=[30])
+    # Only true/false: the key itself is never returned.
+    api_key_configured: bool
+
+
+@app.get("/llm/status", response_model=LLMStatus)
+def llm_status(client: Annotated[LLMClient, Depends(get_llm_client)]):
+    # Reads the client settings only; no call to the provider.
+    return {
+        "model": client.model,
+        "timeout_seconds": client.timeout_seconds,
+        "api_key_configured": client.api_key_configured,
+    }

@@ -5,9 +5,12 @@ description = "DocFlow document inventory and validation CLI"
 requires-python = ">=3.14"
 # The CLI uses only the Python standard library. FastAPI and Uvicorn run the API (Task 3.1).
 # SQLAlchemy and psycopg read stored chunks from PostgreSQL (Task 3.3).
+# httpx calls the LLM provider and pydantic-settings reads settings from env vars (Task 4.1).
 dependencies = [
     "fastapi==0.165.0",
+    "httpx==0.29.0",
     "psycopg[binary]==3.3.9",
+    "pydantic-settings==2.16.4",
     "sqlalchemy==2.1.9",
     "uvicorn==0.55.0",
 ]

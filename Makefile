@@ -11,6 +11,9 @@
 #   make seed           create the chunks table and store sample chunks (Task 3.3)
 #   make inspect        run the JOIN / COUNT / WHERE queries in db/inspect.sql (Task 3.4)
 #   make evaluate       Hit Rate@3 for two chunking configurations, in Docker (Task 3.4)
+#   make ask            send PROMPT to the LLM and print the answer, on the host (Task 4.1)
+#   make fake-api       run the API on port 8001 with the fake LLM client, on the host (Task 4.1)
+#   make practice       run the UPDATE / ROLLBACK / DELETE practice in db/practice_4_1.sql (Task 4.1)
 #
 #   make format         format the Python files (changes files)
 #   make lint           check lint rules (never changes files)
@@ -23,12 +26,13 @@
 # Override the input or report name: make report INPUT=data/validation_sample.json REPORT=my_check.json
 
 INPUT  ?= data/sample_metadata.json
+PROMPT ?= Explain in one sentence what a document chunk is.
 REPORT ?= validation_report.json
 
 # --locked fails if uv.lock does not match pyproject.toml.
 RUFF = uv run --locked ruff
 
-.PHONY: build test inventory validate report load evaluate up down psql seed inspect format lint format-check check
+.PHONY: build test inventory validate report load evaluate ask fake-api practice up down psql seed inspect format lint format-check check
 
 build:
 	docker compose build
@@ -69,6 +73,19 @@ seed:
 
 inspect:
 	docker compose exec -T postgres sh -c 'exec psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < db/inspect.sql
+
+# Runs on the host so it reads LLM_* from .env. The key is never printed.
+ask:
+	uv run --locked python ask_llm.py "$(PROMPT)"
+
+# api_fake.py replaces the real LLM client with FakeLLMClient (dependency override).
+fake-api:
+	uv run --locked uvicorn api_fake:app --port 8001
+
+# -e prints each statement before its result. Errors do not stop the script (the
+# foreign-key error is expected), and the script cleans up its DOC-TEST rows.
+practice:
+	docker compose exec -T postgres sh -c 'exec psql -e -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < db/practice_4_1.sql
 
 # Keeps the pgdata volume. Delete it only on purpose: docker compose down -v
 down:
