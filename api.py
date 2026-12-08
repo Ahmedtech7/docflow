@@ -4,6 +4,7 @@ GET /health does not use PostgreSQL, so it stays healthy even if the
 database is down. POST /search reads stored chunks from PostgreSQL (Task 3.3).
 GET /llm/status shows the LLM settings without calling the provider (Task 4.1).
 GET /documents/{document_id} shows a stored document and its chunk count (Task 3.4).
+POST /ask answers a question from the stored chunks with the LLM (Task 4.2).
 
 Run locally:  uv run uvicorn api:app --reload
 Then open:    http://127.0.0.1:8000/health  or  http://127.0.0.1:8000/docs
@@ -17,8 +18,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 
 import db
+from answer import PROMPT_VERSION, answer_question
 from config import get_settings
-from llm import LLMClient
+from llm import LLMClient, LLMConfigError, LLMProviderError, LLMTimeoutError
 from loader import chunk_document
 from search import search
 
@@ -171,3 +173,64 @@ def llm_status(client: Annotated[LLMClient, Depends(get_llm_client)]):
         "timeout_seconds": client.timeout_seconds,
         "api_key_configured": client.api_key_configured,
     }
+
+
+class AskRequest(BaseModel):
+    question: str = Field(
+        min_length=1, max_length=500, examples=["How many annual leave days do employees get?"]
+    )
+    top_k: int = Field(default=3, ge=1, le=10)
+
+    @field_validator("question")
+    @classmethod
+    def question_has_text(cls, value):
+        if not value.strip():
+            raise ValueError("question must not be empty")
+        return value
+
+
+class Source(BaseModel):
+    chunk_id: str
+    document_id: str
+    filename: str
+
+
+class AskResponse(BaseModel):
+    question: str
+    answer: str = Field(examples=["Employees receive 30 days of paid annual leave. [DOC-001-000]"])
+    sources: list[Source]
+    model: str
+    prompt_version: str = Field(examples=[PROMPT_VERSION])
+
+
+class ErrorResponse(BaseModel):
+    detail: str
+
+
+def search_stored_chunks(question, top_k):
+    return search(question, db.fetch_chunks(), top_k)
+
+
+@app.post(
+    "/ask",
+    response_model=AskResponse,
+    responses={
+        502: {"model": ErrorResponse, "description": "The LLM provider returned an error"},
+        503: {"model": ErrorResponse, "description": "LLM not configured or database down"},
+        504: {"model": ErrorResponse, "description": "The LLM provider did not answer in time"},
+    },
+)
+def ask(request: AskRequest, client: Annotated[LLMClient, Depends(get_llm_client)]):
+    # Generic messages only: no key, no provider text, no stack traces.
+    try:
+        return answer_question(request.question, search_stored_chunks, client, request.top_k)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="Database is not available") from None
+    except LLMConfigError:
+        raise HTTPException(status_code=503, detail="The LLM is not configured") from None
+    except LLMTimeoutError:
+        raise HTTPException(status_code=504, detail="The LLM provider timed out") from None
+    except LLMProviderError:
+        raise HTTPException(status_code=502, detail="The LLM provider returned an error") from None
