@@ -6,7 +6,9 @@ requires-python = ">=3.14"
 # The CLI uses only the Python standard library. FastAPI and Uvicorn run the API (Task 3.1).
 # SQLAlchemy and psycopg read stored chunks from PostgreSQL (Task 3.3).
 # httpx calls the LLM provider and pydantic-settings reads settings from env vars (Task 4.1).
+# Alembic creates the documents and chunks tables with versioned migrations (Task 4.2).
 dependencies = [
+    "alembic==1.20.1",
     "fastapi==0.165.0",
     "httpx==0.29.0",
     "psycopg[binary]==3.3.9",

@@ -5,7 +5,7 @@
 #   docker compose run --rm test     run the tests (tools profile, not started by "up")
 #   docker compose run --rm inventory
 services:
-  # The HTTP API: GET /health, POST /documents/chunk, POST /search, GET /llm/status.
+  # The HTTP API: GET /health, POST /documents/chunk, POST /search, GET /llm/status, POST /ask.
   api:
     build: .
     image: docflow
