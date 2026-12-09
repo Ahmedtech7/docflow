@@ -17,6 +17,8 @@
 #   make ask-docs       answer QUESTION from the stored chunks with the LLM, in Docker (Task 4.2)
 #   make bad-key-api    run the API on port 8002 with an invalid LLM key, in Docker (Task 4.2)
 #   make alembic        run an Alembic command (CMD), optionally on database DB, in Docker (Task 4.2)
+#   make tune-guardrail guardrail decisions for the tuning questions at several thresholds (Task 4.3)
+#   make query-log      run the three query_log queries in db/query_log.sql (Task 4.3)
 #
 #   make format         format the Python files (changes files)
 #   make lint           check lint rules (never changes files)
@@ -40,7 +42,7 @@ REPORT ?= validation_report.json
 # --locked fails if uv.lock does not match pyproject.toml.
 RUFF = uv run --locked ruff
 
-.PHONY: build test inventory validate report load evaluate ask fake-api practice ask-docs bad-key-api alembic up down psql seed inspect format lint format-check check
+.PHONY: build test inventory validate report load evaluate ask fake-api practice ask-docs bad-key-api alembic tune-guardrail query-log up down psql seed inspect format lint format-check check
 
 build:
 	docker compose build
@@ -101,6 +103,13 @@ ask-docs: build
 
 alembic: build
 	docker compose run --rm $(if $(DB),-e POSTGRES_DB=$(DB)) api alembic $(CMD)
+
+# Search and guardrail only, never the LLM. In Docker: it reads chunks from PostgreSQL.
+tune-guardrail: build
+	docker compose run --rm api python tune_guardrail.py $(ARGS)
+
+query-log:
+	docker compose exec -T postgres sh -c 'exec psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < db/query_log.sql
 
 # -e prints each statement before its result. Errors do not stop the script (the
 # foreign-key error is expected), and the script cleans up its DOC-TEST rows.

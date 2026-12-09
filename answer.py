@@ -1,17 +1,18 @@
 """Task 4.2: answer a question from retrieved passages (grounded answers).
 
-Flow: search -> build a prompt from the ranked chunks -> ask the LLM -> return the
-answer with its sources. No FastAPI and no database here: the caller passes in a
-search function and an LLM client, so the same code works from the API, the CLI
-and tests (with FakeLLMClient).
+Flow: search -> guardrail (Task 4.3) -> build a prompt from the ranked chunks -> ask
+the LLM -> return the answer with its sources. A refusal returns before the LLM call.
+No FastAPI and no database here: the caller passes in a search function and an LLM
+client, so the same code works from the API, the CLI and tests (with FakeLLMClient).
 
     from answer import answer_question
     result = answer_question("How many leave days?", search_fn, client, top_k=3)
 
 search_fn(question, top_k) must return ranked chunks, each with chunk_id,
-document_id, filename and content (the shape search.search() returns).
+document_id, filename, content and score (the shape search.search() returns).
 """
 
+from guardrails import DEFAULT_MIN_SCORE, NO_RESULTS, check_question
 from llm import DEFAULT_TEMPERATURE
 
 # The prompt template. Change the wording -> change the version, so every answer
@@ -44,7 +45,8 @@ Question: {question}"""
 # would pass this many characters; that chunk and every lower-ranked one are left out.
 MAX_CONTEXT_CHARS = 4000
 
-NO_RESULTS_MESSAGE = "No relevant passages were found for this question."
+# Task 4.3: the same polite message for every refusal; the reason code says why.
+REFUSAL_MESSAGE = "No suitable answer was found in the knowledge base."
 
 
 def format_passage(chunk):
@@ -66,34 +68,50 @@ def build_context(chunks, max_chars=MAX_CONTEXT_CHARS):
     return "\n".join(blocks), used
 
 
-def answer_question(question, search_fn, client, top_k=3, temperature=DEFAULT_TEMPERATURE):
-    """Answer from the top_k retrieved chunks.
+def answer_question(
+    question,
+    search_fn,
+    client,
+    top_k=3,
+    temperature=DEFAULT_TEMPERATURE,
+    min_score=DEFAULT_MIN_SCORE,
+):
+    """Answer from the top_k retrieved chunks, or refuse before calling the LLM.
 
-    Returns a dict: question, answer, sources, model, prompt_version, plus the
-    exact system_prompt and user_prompt sent (None when the LLM was not called).
+    Returns a dict: question, answered, refusal_reason, answer, sources, model,
+    prompt_version, top_score, plus the exact system_prompt and user_prompt sent
+    (None when the LLM was not called). A refusal has no sources and model None.
     Errors from search_fn (ValueError, database errors) and from the client
     (LLMError subclasses) are not caught here: the caller decides how to report them.
     """
     chunks = search_fn(question, top_k)
-    context, used = build_context(chunks)
+    decision = check_question(question, chunks, min_score)
     result = {
         "question": question,
-        "answer": NO_RESULTS_MESSAGE,
+        "answered": False,
+        "refusal_reason": decision.reason,
+        "answer": REFUSAL_MESSAGE,
         "sources": [],
-        "model": client.model,
+        "model": None,
         "prompt_version": PROMPT_VERSION,
+        "top_score": decision.top_score,
         "system_prompt": None,
         "user_prompt": None,
     }
-    # Nothing to ground the answer in: do not spend an LLM call.
-    # shortcut: a single chunk over MAX_CONTEXT_CHARS also lands here; fine while stored
-    # chunks are about 12 words, cut long chunks instead if they get bigger.
+    if not decision.answer:
+        return result
+
+    context, used = build_context(chunks)
+    # shortcut: a single chunk over MAX_CONTEXT_CHARS leaves nothing to send; fine while
+    # stored chunks are about 12 words, cut long chunks instead if they get bigger.
     if not used:
+        result["refusal_reason"] = NO_RESULTS
         return result
 
     user_prompt = USER_TEMPLATE.format(passages=context, question=question)
     reply = client.generate(user_prompt, system_prompt=SYSTEM_PROMPT, temperature=temperature)
     result.update(
+        answered=True,
         answer=reply.text.strip(),
         model=reply.model,
         sources=[
