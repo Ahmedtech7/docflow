@@ -4,7 +4,8 @@ GET /health does not use PostgreSQL, so it stays healthy even if the
 database is down. POST /search reads stored chunks from PostgreSQL (Task 3.3).
 GET /llm/status shows the LLM settings without calling the provider (Task 4.1).
 GET /documents/{document_id} shows a stored document and its chunk count (Task 3.4).
-POST /ask answers a question from the stored chunks with the LLM (Task 4.2).
+POST /ask answers a question from the stored chunks with the LLM (Task 4.2), or refuses
+before the LLM call and logs the question in the background (Task 4.3).
 
 Run locally:  uv run uvicorn api:app --reload
 Then open:    http://127.0.0.1:8000/health  or  http://127.0.0.1:8000/docs
@@ -13,11 +14,12 @@ Then open:    http://127.0.0.1:8000/health  or  http://127.0.0.1:8000/docs
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 
 import db
+import query_log
 from answer import PROMPT_VERSION, answer_question
 from config import get_settings
 from llm import LLMClient, LLMConfigError, LLMProviderError, LLMTimeoutError
@@ -197,9 +199,14 @@ class Source(BaseModel):
 
 class AskResponse(BaseModel):
     question: str
+    # A refusal is a normal 200 response with answered false, not an error.
+    answered: bool
+    refusal_reason: str | None = Field(
+        examples=[None, "no_results", "low_relevance", "out_of_scope"]
+    )
     answer: str = Field(examples=["Employees receive 30 days of paid annual leave. [DOC-001-000]"])
     sources: list[Source]
-    model: str
+    model: str | None
     prompt_version: str = Field(examples=[PROMPT_VERSION])
 
 
@@ -220,10 +227,20 @@ def search_stored_chunks(question, top_k):
         504: {"model": ErrorResponse, "description": "The LLM provider did not answer in time"},
     },
 )
-def ask(request: AskRequest, client: Annotated[LLMClient, Depends(get_llm_client)]):
+def ask(
+    request: AskRequest,
+    background_tasks: BackgroundTasks,
+    client: Annotated[LLMClient, Depends(get_llm_client)],
+):
     # Generic messages only: no key, no provider text, no stack traces.
     try:
-        return answer_question(request.question, search_stored_chunks, client, request.top_k)
+        result = answer_question(
+            request.question,
+            search_stored_chunks,
+            client,
+            request.top_k,
+            min_score=get_settings().guardrail_min_score,
+        )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
     except SQLAlchemyError:
@@ -234,3 +251,14 @@ def ask(request: AskRequest, client: Annotated[LLMClient, Depends(get_llm_client
         raise HTTPException(status_code=504, detail="The LLM provider timed out") from None
     except LLMProviderError:
         raise HTTPException(status_code=502, detail="The LLM provider returned an error") from None
+
+    # Runs after the response is sent; a failed write is logged inside log_question.
+    background_tasks.add_task(
+        query_log.log_question,
+        question=result["question"],
+        answered=result["answered"],
+        refusal_reason=result["refusal_reason"],
+        top_score=result["top_score"],
+        source_count=len(result["sources"]),
+    )
+    return result

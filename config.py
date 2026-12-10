@@ -9,6 +9,8 @@ from functools import lru_cache
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from guardrails import DEFAULT_MIN_SCORE
+
 
 class Settings(BaseSettings):
     # extra="ignore": .env also holds POSTGRES_* values that this class does not use.
@@ -22,6 +24,8 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = Field(default=30.0, gt=0)
     # Extra attempts after the first, for temporary errors only.
     llm_max_retries: int = Field(default=2, ge=0, le=5)
+    # Task 4.3: refuse when the best search score is below this (GUARDRAIL_MIN_SCORE).
+    guardrail_min_score: float = Field(default=DEFAULT_MIN_SCORE, ge=0)
 
 
 @lru_cache
